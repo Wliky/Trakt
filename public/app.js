@@ -19,7 +19,7 @@ import {
 import { initI18n, t, getLang, setLang, LANGS } from './i18n.js';
 
 // 前端版本：排查缓存时在控制台执行 __TM_VERSION__，对不上就是浏览器还在用旧文件
-window.__TM_VERSION__ = '202611072109';
+window.__TM_VERSION__ = '202611222025';
 
 // Trakt 官方 mark（取自 trakt.tv/favicon.svg 的矢量原样，48 格紫底白线）：
 // 站点 favicon（public/favicon.svg）与品牌方块共用同一份图形，改一处要一起改
@@ -149,12 +149,41 @@ const fmtDateTime = (iso) => {
   return hm ? `${day} ${hm}` : day;
 };
 
-/** 分集观看时间：本年省年份（11-03 17:01），跨年补全（2025-11-03 17:01） */
+/** 分集观看时间：本年省年份（11-03 17:01），跨年补全（2025-11-03 17:01）
+    1970 年是「未知日期」占位（Trakt 只接受一个真实时间点），显示成空而不是 1970-01-01 */
 const fmtWatchedAt = (iso) => {
   const d = new Date(iso || '');
-  if (Number.isNaN(d.getTime())) return '';
+  if (Number.isNaN(d.getTime()) || d.getFullYear() < 1971) return '';
   const day = `${d.getFullYear() === new Date().getFullYear() ? '' : `${d.getFullYear()}-`}${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
   return `${day} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+};
+
+/** 首播时间点 → 用户所在时区的那一天（YYYY-MM-DD）。Trakt 给的是 UTC，
+    直接用 slice(0,10) 会在 UTC 晚上播出的集上差一天 */
+const localDay = (iso) => {
+  const d = new Date(iso || '');
+  return Number.isNaN(d.getTime()) ? '' : ymd(d);
+};
+
+/** 「发布日」的写入时间点：本地首播日中午。既保证日期是用户看到的首播日，
+    又不会因时区换算出 20:00 这类看着不像首播的时刻 */
+const releasedAt = (iso) => {
+  const day = localDay(iso);
+  if (!day) return '';
+  const d = new Date(`${day}T12:00:00`);
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString();
+};
+
+/** 浏览器时区（分钟，东为正），交给服务端折算首播日 */
+const tzOffsetMin = () => -new Date().getTimezoneOffset();
+
+/** 弹窗里选的观看时间 → 写进 v.watched 的 at（乐观更新用，和请求体保持一致） */
+const watchedAtOf = (choice, ep) => {
+  if (!choice) return '';
+  if (choice.when === 'released') return releasedAt(ep?.first_aired);
+  if (choice.when === 'custom') return choice.at || '';
+  if (choice.when === 'unknown') return '';
+  return new Date().toISOString();
 };
 
 const isEn = () => getLang() === 'en-US';
@@ -736,7 +765,8 @@ async function runAction(payload) {
   const r = await fetch('/api/action', {
     method: 'POST',
     headers: apiHeaders({ 'content-type': 'application/json' }),
-    body: JSON.stringify(payload),
+    // tz 给服务端按浏览器时区折算「发布日」，避免 UTC 日期跨天差一天
+    body: JSON.stringify({ tz: tzOffsetMin(), ...payload }),
   });
   const j = await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
   if (!j.ok) throw new Error(j.message || '操作失败');
@@ -1478,7 +1508,9 @@ function readDetailParams(query) {
 async function loadDetailWatched(showTrakt) {
   if (!showTrakt) return new Map();
   try {
-    const r = await api(`/shows/${showTrakt}/progress/watched`);
+    // Trakt 的 progress/watched 在 CDN 后面：写完后立刻回读常常还是旧快照，
+    // 表现就是「点了没反应，刷新整个页面才好」。带时间戳强制回源。
+    const r = await api(`/shows/${showTrakt}/progress/watched`, { query: { _: Date.now() } });
     const map = new Map();
     (r.data?.seasons || []).forEach((season) => {
       (season.episodes || []).forEach((ep) => {
@@ -1808,6 +1840,11 @@ function previousUnwatchedNumbers(v, numbers) {
     .sort((a, b) => a - b);
 }
 
+/** 当前页的分集（只从 DOM 取集号，够给表头全选算三态） */
+function pageEpisodesOf(root) {
+  return [...root.querySelectorAll('.episode-row')].map((tr) => ({ number: Number(tr.dataset.detailEpisode) }));
+}
+
 function paintEpisodeSelection(v, pageEps = []) {
   const bar = $('#episode-selection-bar');
   const label = $('#episode-selection-label');
@@ -1831,7 +1868,8 @@ function paintEpisodeSelection(v, pageEps = []) {
 
 /**
  * 多选标记已看：复用整季批量接口，但只写选中的集号。
- * 选「各集发布日」时由服务端按每一集自己的 first_aired 写入，不再共用某一集的日期。
+ * 选「各集发布日」时按每一集自己的首播日写入（前端按浏览器时区算好本地日期中午，
+ * 交给服务端的 times 映射，避免 UTC 日期跨天导致差一天）。
  */
 async function runSelectedWatch(btn) {
   const v = detailView;
@@ -1840,26 +1878,53 @@ async function runSelectedWatch(btn) {
   if (!nums.length) return toast('先勾选要标记的分集', true);
   const trakt = Number(v.params.ids?.trakt);
   if (!trakt) return toast('这个条目缺少 Trakt id，无法操作', true);
+  const isWatched = (n) => Boolean(v.watched.get(`S${v.season}E${n}`));
+  const pending = nums.filter((n) => !isWatched(n));
+  if (!pending.length) return toast('所选分集都已经标记已看，要撤销请用「取消所选已看」', true);
 
-  const catchUp = previousUnwatchedNumbers(v, nums);
-  const missingAir = v.episodes.filter((ep) => nums.includes(Number(ep.number)) && !String(ep.first_aired || '').slice(0, 10)).length;
+  const catchUp = previousUnwatchedNumbers(v, pending);
+  const missingAir = v.episodes.filter((ep) => pending.includes(Number(ep.number)) && !String(ep.first_aired || '').slice(0, 10)).length;
   const choice = await chooseWatchDate({
     perEpisode: true,
-    title: `${v.meta?.title || ''} 已选 ${nums.length} 集`,
+    title: `${v.meta?.title || ''} 已选 ${pending.length} 集`,
     catchUp: catchUp.length,
     missingAir,
   });
   if (!choice) return;
 
-  const target = new Set(nums);
+  const target = new Set(pending);
   if (choice.includePrevious) catchUp.forEach((n) => target.add(n));
   const episodes = [...target].sort((a, b) => a - b);
-  const payload = { ids: { trakt }, season: Number(v.season), action: 'watch', episodes };
+  const epOf = (n) => v.episodes.find((e) => Number(e.number) === Number(n));
+  // 发布日：每集各自的本地首播日中午；其余模式共用同一个时间点
+  const times = {};
+  if (choice.when === 'released') {
+    episodes.forEach((n) => {
+      const at = releasedAt(epOf(n)?.first_aired);
+      if (at) times[n] = at;
+    });
+  }
+  const payload = { ids: { trakt }, season: Number(v.season), action: 'watch', episodes, tz: tzOffsetMin() };
   if (choice.when) payload.when = choice.when;
   if (choice.when === 'custom') {
     payload.date = choice.date;
     payload.at = choice.at;
   }
+  if (Object.keys(times).length) payload.times = times;
+
+  // 先乐观标记再发请求：Trakt 写要 1~3 秒，等回来才变用户会以为没生效
+  const snapshot = new Map(v.watched);
+  // 服务端会跳过的集（没有首播日）不标
+  const done = episodes.filter((n) => choice.when !== 'released' || times[n]);
+  done.forEach((n) => {
+    const prev = v.watched.get(`S${v.season}E${n}`);
+    v.watched.set(`S${v.season}E${n}`, {
+      plays: (Number(prev?.plays) || 0) + 1,
+      at: watchedAtOf(choice, epOf(n)),
+    });
+  });
+  detailSelection(v).clear();
+  paintEpisodeManager(v);
 
   const old = btn?.textContent;
   if (btn) {
@@ -1871,9 +1936,56 @@ async function runSelectedWatch(btn) {
     const skipped = r.skipped ? `，跳过 ${r.skipped} 集（无首播日）` : '';
     const caught = choice.includePrevious && catchUp.length ? `（含补标 ${catchUp.length} 集）` : '';
     toast(`多选已标记：新增 ${r.added} 集，已存在 ${r.existing} 集${caught}${skipped}`);
-    detailSelection(v).clear();
-    await detailActionUpdated(null, 'watch');
+    detailActionUpdated(null, 'watch');
   } catch (e) {
+    v.watched = snapshot;
+    paintEpisodeManager(v);
+    toast(e.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  }
+}
+
+/** 多选取消已看：只提交所选里已标记过的集，删的是 Trakt 上的观看记录 */
+async function runSelectedUnwatch(btn) {
+  const v = detailView;
+  if (!v) return;
+  const nums = selectedDetailEpisodeNumbers(v).filter((n) => v.watched.get(`S${v.season}E${n}`));
+  if (!nums.length) return toast('所选分集都还没标记已看，没法取消', true);
+  const trakt = Number(v.params.ids?.trakt);
+  if (!trakt) return toast('这个条目缺少 Trakt id，无法操作', true);
+  const ok = await confirmDialog(
+    `取消所选 ${nums.length} 集的「已看」记录？`,
+    '会删除这些集在 Trakt 上的观看记录，不可撤销。'
+  );
+  if (!ok) return;
+
+  // 同样先改界面再发请求，失败回滚
+  const snapshot = new Map(v.watched);
+  nums.forEach((n) => v.watched.delete(`S${v.season}E${n}`));
+  detailSelection(v).clear();
+  paintEpisodeManager(v);
+
+  const old = btn?.textContent;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '正在处理…';
+  }
+  try {
+    const r = await postLocal('/api/season/watch', {
+      ids: { trakt },
+      season: Number(v.season),
+      action: 'unwatch',
+      episodes: nums,
+    });
+    toast(`已取消 ${Number(r.removed) || nums.length} 集的已看`);
+    detailActionUpdated(null, 'unwatch');
+  } catch (e) {
+    v.watched = snapshot;
+    paintEpisodeManager(v);
     toast(e.message, true);
   } finally {
     if (btn) {
@@ -1890,16 +2002,26 @@ async function toggleDetailEpisode(number, btn) {
   // 单集也走整季接口：服务端按「剧 + 季号 + 集号」写，不依赖分集自己的 trakt id
   // （Trakt 数据偶尔缺分集 id，以前这里会直接报「缺少分集 id，无法操作」）
   if (!v.params.ids?.trakt && !v.params.ids?.slug) return toast('这个条目缺少 Trakt id，无法操作', true);
-  const watched = Boolean(v.watched.get(`S${v.season}E${ep.number}`));
+  const key = `S${v.season}E${ep.number}`;
+  const info = v.watched.get(key);
+  const watched = Boolean(info);
   let choice = null;
   if (!watched) {
     choice = await chooseWatchDate({
-      released: String(ep.first_aired || '').slice(0, 10),
+      released: localDay(ep.first_aired),
       title: `${v.meta?.title || ''} S${pad2(v.season)}E${pad2(ep.number)}`,
     });
     if (!choice) return;
   }
+  const at = watchedAtOf(choice, ep);
+  const old = btn.textContent;
   btn.disabled = true;
+  btn.textContent = '处理中…';
+  // 先按操作语义改本地状态并重绘，请求回来之前用户就能看到结果；
+  // 失败再回滚（Trakt 写请求通常 1~3 秒，等它会让用户以为没生效）
+  if (watched) v.watched.delete(key);
+  else v.watched.set(key, { plays: (Number(info?.plays) || 0) + 1, at });
+  paintEpisodeManager(v);
   try {
     const r = await postLocal('/api/season/watch', {
       ids: v.params.ids,
@@ -1907,14 +2029,18 @@ async function toggleDetailEpisode(number, btn) {
       action: watched ? 'unwatch' : 'watch',
       episodes: [Number(ep.number)],
       ...(choice || {}),
+      ...(choice?.when === 'released' && at ? { times: { [ep.number]: at } } : {}),
+      tz: tzOffsetMin(),
     });
     if (r.failed) throw new Error(r.errors?.[0] || '这一集在 Trakt 上还没有分集记录，暂时写不进去');
     toast(watched ? '已取消观看' : '已标记为已看');
-    await detailActionUpdated(null, watched ? 'unwatch' : 'watch');
-    if (v.target?.type === 'episode' && Number(v.target.number) === Number(ep.number)) await loadDetailTargetState();
+    detailActionUpdated(null, watched ? 'unwatch' : 'watch');
+    if (v.target?.type === 'episode' && Number(v.target.number) === Number(ep.number)) loadDetailTargetState();
   } catch (e) {
+    if (watched) v.watched.set(key, info);
+    else v.watched.delete(key);
+    paintEpisodeManager(v);
     toast(e.message, true);
-    btn.disabled = false;
   }
 }
 
@@ -1964,6 +2090,7 @@ function renderDetailBody() {
         <span id="episode-selection-label"></span>
         <div class="episode-selection-actions">
           <button type="button" class="btn btn-sm btn-primary" id="episode-selection-watch">标记所选已看</button>
+          <button type="button" class="btn btn-sm" id="episode-selection-unwatch">取消所选已看</button>
           <button type="button" class="btn btn-sm" id="episode-selection-clear">清空选择</button>
         </div>
       </div>
@@ -1996,6 +2123,7 @@ function renderDetailBody() {
       },
     });
   $('#episode-selection-watch', root).onclick = () => runSelectedWatch($('#episode-selection-watch', root));
+  $('#episode-selection-unwatch', root).onclick = () => runSelectedUnwatch($('#episode-selection-unwatch', root));
   $('#episode-selection-clear', root).onclick = () => {
     detailSelection(v).clear();
     paintEpisodeManager(v);
@@ -2007,8 +2135,9 @@ function renderDetailBody() {
       const number = Number(box.dataset.episodeCheck);
       if (e.target.checked) picked.add(number);
       else picked.delete(number);
+      box.checked = picked.has(number);
     });
-    paintEpisodeManager(v);
+    paintEpisodeSelection(v, pageEpisodesOf(root));
   };
   $('#episode-query', root).oninput = (e) => {
     v.episodeQuery = e.target.value;
@@ -2038,7 +2167,9 @@ function renderDetailBody() {
       const picked = detailSelection(v);
       if (picked.has(number)) picked.delete(number);
       else picked.add(number);
-      paintEpisodeManager(v);
+      // 只翻这一格和选择栏：重建表格会让刚点的复选框失焦、滚动手感也变差
+      check.checked = picked.has(number);
+      paintEpisodeSelection(v, pageEpisodesOf(root));
       return;
     }
     const watch = e.target.closest('[data-episode-watch]');
@@ -2091,11 +2222,11 @@ async function runSeasonAll(action, btn) {
     return;
   }
   const seasonMeta = v.seasons.find((s) => Number(s.number) === season);
-  let payload = { ids: { trakt }, season, action };
+  let payload = { ids: { trakt }, season, action, tz: tzOffsetMin() };
 
   if (action === 'watch') {
     const picked = await chooseWatchDate({
-      released: String(seasonMeta?.first_aired || '').slice(0, 10),
+      released: localDay(seasonMeta?.first_aired),
       title: season === 0 ? '特别篇（整季）' : `第 ${season} 季（整季）`,
     });
     if (!picked) return;
@@ -2138,11 +2269,23 @@ async function detailActionUpdated(_state, action) {
     if (v !== detailView || token !== detailToken) return;
     v.watched = watched;
     v.watchedDegraded = false;
-    renderDetailBody();
+    // 只重画表格与进度：整块重建 detail-body 会丢焦点/滚动位置，看着像「页面闪了一下」
+    paintEpisodeManager(v);
+    paintDetailProgress(v);
   } catch {
     v.watchedDegraded = true;
     renderDetailBody();
   }
+}
+
+/** 头部「本季已看 x/y」与续播文案：表格单独重画时同步这两处 */
+function paintDetailProgress(v) {
+  const box = document.querySelector('.episode-manager .episode-manager-progress');
+  if (!box) return;
+  const text = progressText(v).replace(/^ · /, '');
+  const span = box.querySelector('span');
+  if (span) span.textContent = text;
+  else if (text) box.insertAdjacentHTML('beforeend', `<span>${esc(text)}</span>`);
 }
 
 async function loadDetailTargetState() {
