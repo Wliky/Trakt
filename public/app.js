@@ -17,9 +17,10 @@ import {
   ICON,
 } from './ui.js';
 import { initI18n, t, getLang, setLang, LANGS } from './i18n.js';
+import { needsChunkedBackup, buildBrowserBackup } from './backup.js';
 
 // 前端版本：排查缓存时在控制台执行 __TM_VERSION__，对不上就是浏览器还在用旧文件
-window.__TM_VERSION__ = '202611222025';
+window.__TM_VERSION__ = '202611270152';
 
 // Trakt 官方 mark（取自 trakt.tv/favicon.svg 的矢量原样，48 格紫底白线）：
 // 站点 favicon（public/favicon.svg）与品牌方块共用同一份图形，改一处要一起改
@@ -1783,7 +1784,7 @@ function detailEpisodeRow(v, ep) {
   const title = ep.title || `第 ${ep.number} 集`;
   return `<tr class="episode-row${selected ? ' is-selected' : ''}" data-detail-episode="${ep.number}" tabindex="0" aria-selected="${selected}" aria-label="查看 ${esc(code)} ${esc(title)}">
     <td class="episode-check-cell"><input type="checkbox" class="checkbox episode-check" data-episode-check="${ep.number}" aria-label="选择 ${esc(code)}"${picked ? ' checked' : ''} /></td>
-    <td><div class="episode-ident">
+    <td class="episode-ident-cell"><div class="episode-ident">
       <span class="episode-table-art"><img loading="lazy" src="/api/poster?${artQuery('episode', v.params.ids, v.season, ep.number)}" alt="" onerror="this.closest('.episode-table-art').classList.add('thumb-empty');this.remove()" /></span>
       <span class="episode-code">${code}</span>
     </div></td>
@@ -2096,7 +2097,7 @@ function renderDetailBody() {
       </div>
       <div class="episode-table-wrap detail-episode-table-wrap">
         <table class="episode-table detail-episode-table">
-          <thead><tr><th class="episode-check-cell"><input type="checkbox" class="checkbox" id="episode-check-all" aria-label="选择本页全部分集" /></th><th>集</th><th>标题</th><th class="episode-date-cell">首播</th><th class="episode-watched-cell">观看时间</th><th class="episode-runtime-cell">时长</th><th class="episode-status-cell">状态</th><th class="episode-action-cell">操作</th></tr></thead>
+          <thead><tr><th scope="col" class="episode-check-cell"><input type="checkbox" class="checkbox" id="episode-check-all" aria-label="选择本页全部分集" /></th><th scope="col" class="episode-ident-cell">集</th><th scope="col" class="episode-title-cell">标题</th><th scope="col" class="episode-date-cell">首播</th><th scope="col" class="episode-watched-cell">观看时间</th><th scope="col" class="episode-runtime-cell">时长</th><th scope="col" class="episode-status-cell">状态</th><th scope="col" class="episode-action-cell">操作</th></tr></thead>
           <tbody id="episode-rows"></tbody>
         </table>
       </div>
@@ -2577,10 +2578,10 @@ async function runSearch() {
     }
     box.innerHTML = `<table class="episode-table lib-table search-table">
       <thead><tr>
-        <th class="lib-cover-cell" aria-label="封面"></th>
-        <th>标题</th>
-        <th class="lib-score-cell">评分</th>
-        <th class="lib-ops-cell">操作</th>
+        <th scope="col" class="lib-cover-cell" aria-label="封面"></th>
+        <th scope="col" class="lib-title-cell">标题</th>
+        <th scope="col" class="lib-score-cell">评分</th>
+        <th scope="col" class="lib-ops-cell">操作</th>
       </tr></thead>
       <tbody>${rows
         .map((it, i) => {
@@ -2839,9 +2840,9 @@ function renderCalendarDay() {
       head +
       `<div class="cal-empty">
         <span class="cal-empty-ico">${CAL_ICON}</span>
-        <b class="cal-empty-title">这一天，暂无更新</b>
-        <p class="cal-empty-hint">没有排期的剧仍会检查服务更新。预计播出不代表服务已上架。</p>
-        <a class="btn btn-sm" href="#/library?tab=lists">追踪列表</a>
+        <b class="cal-empty-title">这一天暂无排期</b>
+        <p class="cal-empty-hint">选择其他日期查看播出安排</p>
+        <a class="btn btn-sm" href="#/library">查看待看</a>
       </div>`;
     side.onclick = null;
     return;
@@ -4250,12 +4251,12 @@ function renderLibrary() {
 
   host.innerHTML = `<table class="episode-table lib-table">
     <thead><tr>
-      <th class="episode-check-cell"><input type="checkbox" class="checkbox lib-all-check" aria-label="全选当前结果"></th>
-      <th class="lib-cover-cell" aria-label="封面"></th>
-      <th>标题</th>
-      <th class="lib-score-cell">评分</th>
-      <th class="episode-date-cell lib-date-cell">加入时间</th>
-      <th class="lib-ops-cell">操作</th>
+      <th scope="col" class="episode-check-cell"><input type="checkbox" class="checkbox lib-all-check" aria-label="全选当前结果"></th>
+      <th scope="col" class="lib-cover-cell" aria-label="封面"></th>
+      <th scope="col" class="lib-title-cell">标题</th>
+      <th scope="col" class="lib-score-cell">评分</th>
+      <th scope="col" class="episode-date-cell lib-date-cell">加入时间</th>
+      <th scope="col" class="lib-ops-cell">操作</th>
     </tr></thead>
     <tbody>${rows.map(({ it, i }) => libRow(it, i, isFav, st)).join('')}</tbody>
   </table>`;
@@ -4539,7 +4540,7 @@ PAGES.settings = async () => {
       ${settingsHead(ICON.key, '媒体数据源', isEn() ? 'TMDB titles, overviews and stills — the key stays on the server' : 'TMDB 提供标题、简介与剧照，key 只存服务端')}
       <div class="settings-row" style="display:block">
         <div class="toolbar">
-          <input id="tmdb-key" type="text" placeholder="粘贴 v3 key（32 位）或 v4 Read Access Token" style="flex:1;min-width:260px" />
+          <input id="tmdb-key" type="text" placeholder="粘贴 v3 key（32 位）或 v4 Read Access Token" style="flex:1;min-width:min(260px,100%)" />
           <button class="btn btn-primary" id="tmdb-save">保存并校验</button>
           <button class="btn" id="tmdb-clear">清除</button>
         </div>
@@ -4616,7 +4617,7 @@ PAGES.settings = async () => {
             <button class="btn" id="dav-test">测试连接</button>
             <button class="btn btn-primary" id="dav-save">保存设置</button>
           </div>
-          <div id="dav-status" class="note"></div>
+          <div id="dav-status" class="settings-status" role="status" aria-live="polite"></div>
         </div>
 
         <div class="dav-summary">
@@ -4840,7 +4841,11 @@ PAGES.settings = async () => {
     } catch {
       throw new Error(`服务端返回异常（HTTP ${r.status}）`);
     }
-    if (!r.ok || j.ok === false) throw new Error(j.message || j.error || `HTTP ${r.status}`);
+    if (!r.ok || j.ok === false) {
+      const error = new Error(j.message || j.error || `HTTP ${r.status}`);
+      error.data = j;
+      throw error;
+    }
     return j;
   };
 
@@ -5151,7 +5156,8 @@ PAGES.settings = async () => {
       $('#dav-last-file').textContent = '—';
       $('#dav-counts').textContent = '—';
     } else {
-      $('#dav-last-time').innerHTML = `${esc(fmtDateTime(new Date(latest.at).toISOString()))}<span class="note" style="display:block;font-size:11px">${esc(davAgo(latest.at))} · ${esc(latest.kind)}</span>`;
+      $('#dav-last-time').textContent = fmtDateTime(new Date(latest.at).toISOString());
+      $('#dav-last-time').title = `${davAgo(latest.at)} · ${t(latest.kind)}`;
       const res = latest.res;
       if (!res) {
         $('#dav-last-result').textContent = '—';
@@ -5170,8 +5176,12 @@ PAGES.settings = async () => {
         $('#dav-counts').textContent = '—';
       }
     }
-    $('#dav-next-time').textContent = c.enabled && c.nextRunAt
-      ? fmtDateTime(new Date(c.nextRunAt).toISOString())
+    if (c.progress) {
+      $('#dav-last-result').textContent = c.progress.message ? t('等待重试') : t('备份进行中');
+      $('#dav-last-result').title = c.progress.message || `${c.progress.pages} ${t('页')}`;
+    } else $('#dav-last-result').removeAttribute('title');
+    $('#dav-next-time').textContent = c.enabled && (c.progress?.retryAt || c.nextRunAt)
+      ? fmtDateTime(new Date(c.progress?.retryAt || c.nextRunAt).toISOString())
       : c.enabled
         ? '保存后计算'
         : '未启用';
@@ -5304,105 +5314,16 @@ PAGES.settings = async () => {
     }
   };
 
-  /* 分段备份：每页单独一次请求，Worker 每次只发 1 个子请求。
-     Workers 免费计划单次调用最多 50 个子请求，数据量大的账号一次拉不完，拆成多轮就能拉全。 */
-  const DAV_CHUNK_PAGES = 200; // 单类数据最多 200 页（20000 条）
-
-  /** 快速路径够不够用：探测历史条数与列表个数，估算会撞上限就改走分段 */
-  const davNeedChunked = async () => {
-    try {
-      const [h, l] = await Promise.all([
-        api('/sync/history', { query: { limit: 1, page: 1 } }),
-        api('/users/me/lists', { query: { limit: 1, page: 1 } }),
-      ]);
-      const histPages = Math.min(Math.ceil(Number(h.pagination?.itemCount || 0) / 100), 18);
-      const lists = Math.min(Number(l.pagination?.itemCount || 0), 100);
-      // 快速路径固定开销：评分 4 页 + 待看 3 + 收藏 3 + 列表 1，每个列表条目再按 2 页估
-      return histPages + 4 + 3 + 3 + 1 + lists * 2 > 28;
-    } catch {
-      return false; // 探测失败先走快速路径，真被截断了再降级
-    }
-  };
-
-  /** 逐页拉全：每页一次独立请求，3 页并发，track 用来刷新进度 */
-  const davPullAll = async (path, query, track, { limit = 100, maxPages = DAV_CHUNK_PAGES } = {}) => {
-    const load = (page) => api(path, { query: { ...query, limit, page } });
-    const first = await load(1);
-    const rows = Array.isArray(first.data) ? first.data.slice() : [];
-    const pageCount = Math.max(1, Number(first.pagination?.pageCount || 1));
-    const total = Math.min(pageCount, maxPages);
-    track(1, total);
-    let page = 2;
-    while (page <= total) {
-      const wave = [];
-      for (let i = 0; i < 3 && page <= total; i += 1, page += 1) wave.push(page);
-      const got = await Promise.all(wave.map(load));
-      for (const g of got) if (Array.isArray(g.data)) rows.push(...g.data);
-      track(page - 1, total);
-    }
-    return { rows, truncated: pageCount > total };
-  };
-
-  /** 分段备份：浏览器拼好整份 JSON，再交给服务端一次 PUT（只花 2 个子请求） */
+  // 分页采集集中在 backup.js；确认完整后才交给上传端。
   const davBackupChunked = async () => {
     const box = $('#dav-status');
-    const show = (t) => {
-      box.innerHTML = `<span class="note">${esc(t)}</span>`;
-    };
-    const track = (label) => (done, total) => show(total > 1 ? `${label} ${done}/${total} 页…` : `${label}…`);
-
-    show('读取观看历史…');
-    const history = await davPullAll('/sync/history', {}, track('观看历史'));
-    const ratings = {};
-    for (const t of ['movies', 'shows', 'episodes', 'seasons']) {
-      show(`读取评分（${t}）…`);
-      ratings[t] = (await davPullAll(`/users/me/ratings/${t}`, {}, track(`评分 ${t}`))).rows;
-    }
-    show('读取待看…');
-    const watchlist = await davPullAll('/sync/watchlist', {}, track('待看'));
-    show('读取收藏…');
-    const favorites = await davPullAll('/users/me/favorites', {}, track('收藏'));
-    show('读取自定义列表…');
-    const listsRes = await davPullAll('/users/me/lists', {}, track('列表'), { limit: 100, maxPages: 1 });
-
-    const lists = [];
-    for (const l of listsRes.rows.slice(0, 100)) {
-      const id = l?.ids?.trakt || l?.id;
-      if (!id) continue;
-      show(`读取列表「${l.name || id}」…`);
-      const items = await davPullAll(`/users/me/lists/${id}/items`, {}, track(`列表「${l.name || id}」`), { limit: 100, maxPages: 100 });
-      lists.push({ ...l, items: items.rows, itemsTruncated: items.truncated });
-    }
-
-    const data = { history: history.rows, ratings, watchlist: watchlist.rows, favorites: favorites.rows, lists };
-    const payload = {
-      format: 'trakt-backup',
-      version: 1,
-      createdAt: new Date().toISOString(),
-      app: 'Trakt',
-      user: { username: state.user?.username || '', name: state.user?.name || '' },
-      settings: { displayLanguage: getLang() },
-      data,
-      counts: {
-        history: data.history.length,
-        ratings: Object.values(ratings).reduce((n, r) => n + r.length, 0),
-        watchlist: data.watchlist.length,
-        favorites: data.favorites.length,
-        lists: lists.length,
-        listItems: lists.reduce((n, l) => n + l.items.length, 0),
+    const payload = await buildBrowserBackup({
+      api, user: state.user, language: getLang(),
+      onProgress: (label, done, total) => {
+        box.textContent = `${t(label)} · ${done}/${total}`;
       },
-      truncated: {
-        history: history.truncated,
-        ratings: Object.values(ratings).some((r) => r.truncated),
-        watchlist: watchlist.truncated,
-        favorites: favorites.truncated,
-        budget: false,
-        listItems: lists.some((l) => l.itemsTruncated),
-      },
-      warnings: [],
-    };
-
-    show('上传到 WebDAV…');
+    });
+    box.textContent = t('上传到 WebDAV…');
     return apiJson('/api/backup/dav/upload', { method: 'POST', body: { payload } });
   };
 
@@ -5413,23 +5334,19 @@ PAGES.settings = async () => {
     try {
       await saveDav(false);
       let j;
-      if (await davNeedChunked()) {
+      if (await needsChunkedBackup(api)) {
         j = await davBackupChunked();
       } else {
-        j = await apiJson('/api/backup/dav/run', { method: 'POST', body: {} });
-        // 估算没算准、被预算截断：删掉这份残缺文件，改走分段重来
-        if (j.truncated?.budget) {
-          await apiJson('/api/backup/dav/delete', { method: 'POST', body: { name: j.name } }).catch(() => {});
-          toast('数据量超出单次上限，改走分段备份');
+        try {
+          j = await apiJson('/api/backup/dav/run', { method: 'POST', body: {} });
+        } catch (error) {
+          if (!error.data?.needsChunked) throw error;
           j = await davBackupChunked();
         }
       }
       paintDav(j.config);
-      const cut = j.truncated && Object.values(j.truncated).some(Boolean)
-        ? `<span class="note" style="display:block">数据量超过单次请求上限，本次备份是部分的（观看历史 ${num(j.counts?.history || 0)} 条等），恢复时请留意</span>`
-        : '';
-      $('#dav-status').innerHTML = `<span class="dav-ok">已上传「${esc(j.name)}」</span>${cut}${j.cleanupWarning ? `<span class="note" style="display:block">${esc(j.cleanupWarning)}</span>` : ''}`;
-      toast(cut ? '已备份（部分数据）' : '已备份到 WebDAV');
+      $('#dav-status').innerHTML = `<span class="${j.cleanupWarning ? 'dav-warn' : 'dav-ok'}" title="${esc(j.cleanupWarning || j.name)}">${j.cleanupWarning ? t('备份已上传，旧文件清理待重试') : t('已备份到 WebDAV')}</span>`;
+      toast('已备份到 WebDAV');
     } catch (err) {
       $('#dav-status').innerHTML = `<span class="dav-bad">${esc(err.message)}</span>`;
       toast(err.message, true);

@@ -42,6 +42,18 @@ export function setLang(next) {
 }
 
 const EN = {
+  '这一天暂无排期': 'No episodes scheduled for this day',
+  '选择其他日期查看播出安排': 'Choose another date to see upcoming episodes',
+  '查看待看': 'View watchlist',
+  '这一天，没有观看记录': 'No watch history for this day',
+  '页': 'pages',
+  '备份进行中': 'Backup in progress',
+  '等待重试': 'Waiting to retry',
+  '备份已上传，旧文件清理待重试': 'Backup uploaded; cleanup will retry',
+  '上传到 WebDAV…': 'Uploading to WebDAV…',
+  '备份数据格式无效': 'Invalid backup data',
+  '列表缺少有效标识，无法生成完整备份': 'A list has no valid ID; a complete backup cannot be created',
+  '数据超过备份范围上限，未上传不完整快照': 'The backup exceeds the supported range; no incomplete snapshot was uploaded',
   // 导航与分节
   概览: 'Overview',
   追剧: 'Tracking',

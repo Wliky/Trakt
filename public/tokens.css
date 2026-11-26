@@ -231,9 +231,11 @@
 
   --ctl-h: 36px;
   --ctl-h-sm: 28px;
+  --ctl-h-toolbar: 32px;
   --ctl-h-lg: 42px;
   --ctl-pad-x: 13px;
   --ctl-radius: var(--r-md);
+  --toolbar-pad: var(--sp-3) var(--sp-4);
 
   --tab-radius: var(--r-sm);
   --tabbar-radius: var(--r-lg);

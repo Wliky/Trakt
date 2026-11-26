@@ -9,6 +9,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,6 +17,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 const wrangler = (args) =>
   execFileSync(npx, ['--yes', `wrangler@${process.env.WRANGLER_VERSION || '4'}`, ...args], { cwd: root, stdio: 'inherit', shell: process.platform === 'win32' });
+
+const hasTests = existsSync(path.join(root, 'tests'));
+console.log(`→ 发布检查${hasTests ? '（包含本地完整回归）' : '（公开仓库内置检查）'}`);
+execFileSync(process.execPath, [path.join(root, 'scripts', 'check.mjs'), ...(hasTests ? ['--require-tests'] : [])], { cwd: root, stdio: 'inherit' });
 
 console.log('→ 检查 Cloudflare 登录状态');
 try {
@@ -32,37 +37,14 @@ console.log('→ 应用表结构 schema.sql');
 wrangler(['d1', 'execute', 'Trakt', '--file=./schema.sql', '--remote', '-y']);
 
 console.log('→ 部署');
+wrangler(['deploy', '--dry-run']);
 wrangler(['deploy']);
 
-// 部署成功 ≠ 线上是新版本：设了 APP_URL 就顺手验三条（未登录口径：health 200 / backup 401 / ui.js 200）
+// APP_URL 启用服务端版本、静态资源哈希与未登录鉴权边界检查。
 const appUrl = (process.env.APP_URL || '').replace(/\/$/, '');
 if (appUrl) {
   console.log(`→ 部署后自检（${appUrl}）`);
-  const checks = [
-    ['/api/health', 200],
-    ['/api/backup', 401],
-    ['/ui.js', 200],
-  ];
-  let failed = 0;
-  for (const [p, want] of checks) {
-    let code = 0;
-    for (let i = 0; i < 6; i++) {
-      try {
-        code = (await fetch(appUrl + p, { redirect: 'manual' })).status;
-      } catch {
-        code = 0;
-      }
-      if (code === want) break;
-      await new Promise((r) => setTimeout(r, 3000));
-    }
-    const ok = code === want;
-    console.log(`  ${ok ? '✓' : '✗'} ${p} → ${code || '网络失败'}（期望 ${want}）`);
-    if (!ok) failed++;
-  }
-  if (failed) {
-    console.error(`\n自检失败 ${failed} 项：线上可能还在跑旧版本（缓存或旧 Worker），请检查 wrangler 输出。`);
-    process.exit(1);
-  }
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'smoke.mjs'), appUrl], { cwd: root, stdio: 'inherit' });
 } else {
   console.log('\n提示：设 APP_URL=https://你的域名 再运行，可自动做部署后自检。');
 }

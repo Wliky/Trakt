@@ -1,6 +1,6 @@
 {
   "name": "Trakt",
-  "version": "2.6.1",
+  "version": "2.7.0",
   "private": true,
   "type": "module",
   "description": "自托管的 Trakt 观影数据管理中心：邮箱验证码登录（无需创建 OAuth 应用），管理观看历史、评分、收藏与片单，支持 Node / Docker / Cloudflare Workers + D1 部署",
@@ -25,6 +25,9 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "test": "node --test",
+    "check": "node scripts/check.mjs",
+    "check:release": "node scripts/check.mjs --require-tests",
+    "smoke": "node scripts/smoke.mjs",
     "deploy:cf": "node scripts/deploy-cf.mjs",
     "db:init": "node scripts/ensure-d1.mjs"
   }

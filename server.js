@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handleRequest, runDueBackups } from './lib/core.js';
 import { FileStore } from './lib/store-node.js';
+import { HttpLimitError, requestBodyLimit } from './lib/http.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -84,7 +85,39 @@ async function serveStatic(pathname, res) {
   }).end(body);
 }
 
+function readIncoming(req, maxBytes) {
+  if (Number(req.headers['content-length']) > maxBytes) {
+    req.resume();
+    return Promise.reject(new HttpLimitError(maxBytes, Number(req.headers['content-length'])));
+  }
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    const finish = (error) => {
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+      req.off('aborted', onAborted);
+      if (error) { req.resume(); reject(error); }
+      else resolve(Buffer.concat(chunks, size));
+    };
+    const onData = (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) finish(new HttpLimitError(maxBytes, size));
+      else chunks.push(chunk);
+    };
+    const onEnd = () => finish();
+    const onError = (error) => finish(error);
+    const onAborted = () => finish(new Error('请求已取消'));
+    req.on('data', onData);
+    req.once('end', onEnd);
+    req.once('error', onError);
+    req.once('aborted', onAborted);
+  });
+}
+
 const server = http.createServer(async (req, res) => {
+  try {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   if (process.env.LOG_REQUESTS) console.log(`[req] ${req.method} ${req.url}`);
 
@@ -93,9 +126,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
-  const body = Buffer.concat(chunks);
+  const body = await readIncoming(req, requestBodyLimit(url.pathname));
 
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) {
@@ -110,7 +141,6 @@ const server = http.createServer(async (req, res) => {
     body: ['GET', 'HEAD'].includes(req.method) ? undefined : body,
   });
 
-  try {
     const response = await handleRequest(request, ctx);
     const out = {};
     response.headers.forEach((value, key) => {
@@ -121,11 +151,13 @@ const server = http.createServer(async (req, res) => {
     const buf = Buffer.from(await response.arrayBuffer());
     res.writeHead(response.status, out).end(buf);
   } catch (err) {
-    res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' }).end(
-      JSON.stringify({ error: String(err?.message || err) })
+    res.writeHead(err instanceof HttpLimitError ? 413 : 500, { 'content-type': 'application/json; charset=utf-8' }).end(
+      JSON.stringify({ ok: false, message: String(err?.message || err) })
     );
   }
 });
+server.requestTimeout = 120_000;
+server.headersTimeout = 20_000;
 
 server.listen(PORT, HOST, () => {
   const shown = HOST === '0.0.0.0' ? 'localhost' : HOST;
