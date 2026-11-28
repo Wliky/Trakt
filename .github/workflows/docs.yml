@@ -48,6 +48,9 @@ jobs:
 
       - name: 配置 Pages
         uses: actions/configure-pages@v5
+        with:
+          # 仓库还没开 Pages 时自动创建（Source = GitHub Actions），省掉手工点设置
+          enablement: true
 
       - name: 上传构建产物
         uses: actions/upload-pages-artifact@v3

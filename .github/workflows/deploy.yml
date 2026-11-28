@@ -7,6 +7,7 @@ on:
       - '**.md'
       # 文档站有自己的流水线，改它不必重新部署服务
       - 'docs/site/**'
+      - '.github/workflows/docs.yml'
   workflow_dispatch:
 
 # 同一时间只跑一条流水线，避免两次部署互相覆盖
