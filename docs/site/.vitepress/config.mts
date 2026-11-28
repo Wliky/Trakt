@@ -17,6 +17,8 @@ export default defineConfig({
   title: 'Trakt',
   description: '自托管的 Trakt 观影中心：观看历史、追剧进度、评分与片单，支持 Node、Docker 与 Cloudflare Workers + D1 部署',
   lastUpdated: true,
+  // 文档里会提到本机地址，构建时不可能连通，放行 localhost 链接
+  ignoreDeadLinks: [/^https?:\/\/localhost(:\d+)?/],
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${BASE}logo.svg` }],
     ['meta', { name: 'theme-color', content: '#0b0b0f' }],

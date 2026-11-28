@@ -18,7 +18,7 @@ cp .env.example .env     # 可选，不改也能跑
 node server.js
 ```
 
-看到监听日志后打开 <http://localhost:8787>。
+看到监听日志后打开 `http://localhost:8787`。
 
 ::: tip 换端口
 `PORT=9000 node server.js`，或写进 `.env`。监听地址默认 `0.0.0.0`，只想本机访问就设 `HOST=127.0.0.1`。
