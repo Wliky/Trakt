@@ -4,7 +4,7 @@
 
 本地运行不需要另装数据库、构建步骤或 `npm install`：只用 Node 内置模块，执行 `node server.js` 即可启动。
 
-- 线上：https://trakt.wliky.workers.dev
+- 文档：https://wliky.github.io/Trakt/
 - 仓库：https://github.com/Wliky/Trakt
 - 版本：2.7.0
 

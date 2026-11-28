@@ -5,15 +5,14 @@ on:
     branches: [main]
     paths-ignore:
       - '**.md'
+      # 文档站有自己的流水线，改它不必重新部署服务
+      - 'docs/site/**'
   workflow_dispatch:
 
 # 同一时间只跑一条流水线，避免两次部署互相覆盖
 concurrency:
   group: deploy-main
   cancel-in-progress: false
-
-env:
-  APP_URL: https://trakt.wliky.workers.dev
 
 jobs:
   # 质量门禁：测试或打包不过，就不进入部署
@@ -114,8 +113,16 @@ jobs:
           command: deploy
 
       # 部署"成功"不等于线上是新版本：这条冒烟专门抓 assets 没刷新 / 旧 Worker 还在跑
+      # 线上地址取自仓库变量 APP_URL，不写死域名；没配就跳过，不影响部署结果
       - name: 部署后冒烟（线上必须已是新版本）
-        run: npm run smoke
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          if [ -z "${APP_URL}" ]; then
+            echo "::warning::未配置仓库变量 APP_URL，跳过线上冒烟"
+            exit 0
+          fi
+          npm run smoke
 
       - name: 部署结果
         if: always()

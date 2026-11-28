@@ -18,7 +18,12 @@ __pycache__/
 
 # 远端只放运行时代码：本地测试、文档、截图、设计稿与接手上下文不进仓库
 /tests/
-/docs/
+# docs/site 是公开发布的文档站（GitHub Pages），其余 docs/*.md 内部文档仍留在本地
+/docs/*
+!/docs/site/
+/docs/site/.vitepress/cache/
+/docs/site/.vitepress/dist/
+/docs/site/node_modules/
 /.preview/
 /.codebuddy/
 /.agents/
