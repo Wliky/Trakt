@@ -6,7 +6,7 @@ hero:
   text: 自托管观影中心
   tagline: 用 Trakt 账号登录，集中管理观看历史、追剧进度、评分与片单。零依赖、无构建，令牌只留在服务端。
   image:
-    src: /logo.svg
+    src: /hero.svg
     alt: Trakt
   actions:
     - theme: brand

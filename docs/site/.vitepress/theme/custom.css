@@ -1,0 +1,9 @@
+/* hero 图形按图位实际宽度渲染：默认只给 max-width，SVG 会缩回自身的 48px 内在尺寸 */
+.VPHero .image-src {
+  width: 100%;
+  height: auto;
+}
+
+.VPHero .image-container {
+  max-width: 320px;
+}
